@@ -1,0 +1,106 @@
+ Contrat d'API – SmartHome v1
+
+Base URL : `http://127.0.0.1:8000`
+Format : JSON · clés en `snake_case` · dates en ISO 8601 UTC
+
+## Objets
+
+### Room
+```json
+{ "id": 1, "name": "Salon", "temperature": 21.5, "humidity": 45 }
+```
+
+### Device
+`type` : `light` | `thermostat` | `appliance`
+`state` : `"on"` | `"off"`
+```json
+{
+  "id": 1,
+  "room_id": 1,
+  "name": "Lampe plafond",
+  "type": "light",
+  "state": "on",
+  "value": 80,
+  "unit": "%",
+  "power_w": 12.5
+}
+```
+
+### Alert
+`level` : `info` | `warning` | `critical`
+```json
+{
+  "id": 1,
+  "level": "warning",
+  "message": "Temperature anormale au Salon (28.4 C)",
+  "room_id": 1,
+  "device_id": null,
+  "created_at": "2026-12-10T09:30:00Z",
+  "read": false
+}
+```
+
+### Automation
+```json
+{
+  "id": 1,
+  "name": "Extinction du salon",
+  "enabled": true,
+  "trigger": { "type": "time", "at": "23:00" },
+  "action": { "device_id": 1, "state": "off" }
+}
+```
+
+## Endpoints
+
+| Méthode | Route | Rôle |
+|---|---|---|
+| GET | `/health` | état de l'API |
+| GET | `/rooms` | liste des pièces |
+| GET | `/rooms/{id}` | une pièce + ses devices |
+| GET | `/devices` | tous les équipements (filtre `?room_id=1`) |
+| GET | `/devices/{id}` | un équipement |
+| PATCH | `/devices/{id}` | allumer / éteindre / régler |
+| GET | `/energy` | consommation (`?period=day\|week\|month`) |
+| GET | `/alerts` | liste des alertes (filtre `?read=false`) |
+| PATCH | `/alerts/{id}` | marquer comme lue |
+| GET | `/automations` | liste des automatisations |
+| POST | `/automations` | créer une automatisation |
+| PATCH | `/automations/{id}` | activer / désactiver |
+| DELETE | `/automations/{id}` | supprimer |
+| WS | `/ws` | notifications temps réel |
+
+## Exemples
+
+### PATCH /devices/1
+Requête :
+```json
+{ "state": "off" }
+```
+Réponse `200` : l'objet Device complet mis à jour.
+
+### GET /energy?period=day
+```json
+{
+  "period": "day",
+  "unit": "kWh",
+  "total": 8.4,
+  "points": [
+    { "t": "2026-12-10T08:00:00Z", "value": 0.42 },
+    { "t": "2026-12-10T09:00:00Z", "value": 0.55 }
+  ]
+}
+```
+
+### WebSocket /ws
+Messages poussés par le serveur :
+```json
+{ "event": "device_updated", "data": { "id": 1, "state": "off" } }
+{ "event": "alert_created", "data": { "id": 7, "level": "critical" } }
+```
+
+## Erreurs
+```json
+{ "detail": "Device not found" }
+```
+`400` requête invalide · `404` introuvable · `422` validation
