@@ -104,3 +104,20 @@ Messages poussés par le serveur :
 { "detail": "Device not found" }
 ```
 `400` requête invalide · `404` introuvable · `422` validation
+## Décisions de l'équipe (18/12/2026)
+
+**Maison de démo : 2 pièces**
+
+| room_id | Pièce   | Équipements |
+|---|---|---|
+| 1 | Salon   | Lampe plafond (`light`), Thermostat (`thermostat`), Télévision (`appliance`) |
+| 2 | Chambre | Lampe de chevet (`light`), Thermostat (`thermostat`) |
+
+**Unité d'énergie : kWh** (points horaires, total cumulé sur la période).
+
+**Déclencheurs d'automatisation : heure ET température**
+```json
+{ "type": "time", "at": "23:00" }
+{ "type": "temperature", "room_id": 1, "operator": "above", "threshold": 24 }
+```
+`operator` : `above` | `below`
