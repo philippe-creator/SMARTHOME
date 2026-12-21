@@ -37,6 +37,11 @@ source .venv/bin/activate
 > Si PowerShell refuse le script d'activation :
 > `Set-ExecutionPolicy -Scope Process -ExecutionPolicy Bypass`
 
+**Vérifie que `(.venv)` apparaît au début de ta ligne de terminal.**
+S'il n'apparaît pas, l'activation a échoué : `pip install` installerait
+alors les paquets dans le Python global au lieu de l'environnement du projet.
+Contrôle avec `pip -V`, le chemin affiché doit contenir `.venv`.
+
 ### Installer les dépendances
 
 ```bash
@@ -68,8 +73,15 @@ python seed.py --reset
 ## 4. Lancer le serveur
 
 ```bash
-uvicorn main:app --reload
+python -m uvicorn main:app --reload
 ```
+
+> `python -m uvicorn` plutôt que `uvicorn` tout court : si l'environnement
+> virtuel n'est pas activé, l'exécutable `uvicorn` n'est pas dans le `PATH`
+> et Windows répond `le terme 'uvicorn' n'est pas reconnu`. La forme
+> `python -m` fonctionne dans les deux cas.
+
+Si le port 8000 est déjà pris (voir Dépannage), ajouter `--port 8001`.
 
 | | |
 |---|---|
@@ -82,10 +94,11 @@ uvicorn main:app --reload
 ## 5. Lancer les tests
 
 ```bash
-pytest tests -q
+python -m pytest tests -q
 ```
 
 44 tests, base jetable (ne touche pas à `smarthome.db`).
+Même remarque que ci-dessus sur `python -m`.
 
 ---
 
@@ -228,3 +241,26 @@ POST /alerts
 | Front bloqué par CORS | origine absente de `ALLOWED_ORIGINS` dans `main.py` |
 | `/energy` renvoie `total: 0` | base vide → relancer `python seed.py` |
 | `Address already in use` | un serveur tourne déjà sur le port 8000 |
+| `le terme 'pytest' n'est pas reconnu` | environnement virtuel non activé → utiliser `python -m pytest` |
+| `le terme 'uvicorn' n'est pas reconnu` | idem → utiliser `python -m uvicorn` |
+| `[WinError 10013] socket ... forbidden` | le port 8000 est déjà pris par un autre programme |
+
+### Port 8000 déjà occupé (Windows)
+
+Identifier le programme qui le tient :
+
+```powershell
+netstat -ano | findstr :8000
+tasklist /FI "PID eq <le PID affiché>"
+```
+
+Puis l'arrêter (`Ctrl` + `C` dans son terminal, ou `Stop-Process -Id <PID>`),
+ou lancer SmartHome ailleurs :
+
+```powershell
+python -m uvicorn main:app --reload --port 8001
+```
+
+Dans ce cas l'API n'est plus à l'adresse du contrat : **prévenir le front**,
+qui pointe sur `127.0.0.1:8000` par défaut. Le CORS n'est pas concerné, il
+dépend de l'origine du front (`5173`), pas du port du backend.
