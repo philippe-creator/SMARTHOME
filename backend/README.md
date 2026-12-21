@@ -1,0 +1,230 @@
+# Backend SmartHome
+
+API REST + WebSocket de la maison connectée simulée.
+Implémente le contrat [`../docs/api.md`](../docs/api.md) (v1 + décisions d'équipe du 18/12/2026).
+
+Responsable : **Ibrahima** · branche `feat/backend`
+
+---
+
+## 1. Prérequis
+
+- **Python 3.11 ou plus** (`python --version`)
+- Rien d'autre : la base est un fichier SQLite créé automatiquement.
+
+## 2. Installation
+
+Depuis la racine du dépôt :
+
+```bash
+cd backend
+```
+
+### Créer l'environnement virtuel
+
+Windows (PowerShell) :
+```powershell
+python -m venv .venv
+.venv\Scripts\Activate.ps1
+```
+
+macOS / Linux :
+```bash
+python3 -m venv .venv
+source .venv/bin/activate
+```
+
+> Si PowerShell refuse le script d'activation :
+> `Set-ExecutionPolicy -Scope Process -ExecutionPolicy Bypass`
+
+### Installer les dépendances
+
+```bash
+pip install -r requirements.txt
+```
+
+## 3. Initialiser la base
+
+```bash
+python seed.py
+```
+
+Crée `smarthome.db` et insère le jeu de démonstration :
+
+| Contenu | Détail |
+|---|---|
+| 2 pièces | Salon (`room_id` 1), Chambre (`room_id` 2) |
+| 5 équipements | Lampe plafond, Thermostat, Télévision (salon) · Lampe de chevet, Thermostat (chambre) |
+| 31 jours de relevés | consommation horaire, ~6,7 kWh/jour |
+| 4 alertes | 2 non lues, 2 lues |
+| 2 automatisations | une par heure, une par température |
+
+Le script est **relançable sans créer de doublon**. Pour repartir de zéro :
+
+```bash
+python seed.py --reset
+```
+
+## 4. Lancer le serveur
+
+```bash
+uvicorn main:app --reload
+```
+
+| | |
+|---|---|
+| API | http://127.0.0.1:8000 |
+| **Swagger (doc interactive)** | **http://127.0.0.1:8000/docs** |
+| Schéma OpenAPI | http://127.0.0.1:8000/openapi.json |
+
+`--reload` redémarre automatiquement à chaque sauvegarde de fichier.
+
+## 5. Lancer les tests
+
+```bash
+pytest tests -q
+```
+
+44 tests, base jetable (ne touche pas à `smarthome.db`).
+
+---
+
+## 6. Configuration
+
+| Réglage | Valeur | Où |
+|---|---|---|
+| Base de données | `backend/smarthome.db` | `database.py` |
+| Surcharge de la base | variable `SMARTHOME_DB_URL` | utilisée par les tests |
+| Origines CORS | `http://localhost:5173` et `http://127.0.0.1:5173` | `ALLOWED_ORIGINS` dans `main.py` |
+| Port | 8000 | argument `uvicorn --port` |
+
+Si Yoman sert le front sur un autre port, ajouter l'origine dans `ALLOWED_ORIGINS`.
+
+## 7. Organisation du code
+
+| Fichier | Rôle |
+|---|---|
+| `main.py` | application FastAPI, CORS, toutes les routes |
+| `database.py` | moteur SQLite, session, dépendance `get_db` |
+| `models.py` | les 5 tables SQLAlchemy |
+| `schemas.py` | validation Pydantic + forme exacte des réponses |
+| `ws.py` | gestion des connexions WebSocket et diffusion |
+| `seed.py` | jeu de démonstration |
+| `tests/` | suite pytest |
+
+## 8. Endpoints
+
+### Santé
+| Méthode | Route | Réponse |
+|---|---|---|
+| GET | `/health` | `{"status":"ok","rooms":2,"devices":5}` |
+
+### Pièces
+| Méthode | Route | Notes |
+|---|---|---|
+| GET | `/rooms` | liste des pièces |
+| GET | `/rooms/{id}` | la pièce **et ses équipements** · `404` si inconnue |
+
+### Équipements
+| Méthode | Route | Notes |
+|---|---|---|
+| GET | `/devices` | filtre optionnel `?room_id=1` |
+| GET | `/devices/{id}` | `404` si inconnu |
+| PATCH | `/devices/{id}` | corps `{"state":"on"}` et/ou `{"value":42}` |
+
+Le PATCH renvoie **l'objet Device complet mis à jour** et pousse
+`device_updated` sur le WebSocket.
+
+Erreurs : `400` corps vide ou valeur hors bornes (0–100 pour un appareil
+en `%`) · `404` équipement inconnu · `422` `state` invalide.
+
+### Énergie
+| Méthode | Route | Notes |
+|---|---|---|
+| GET | `/energy` | `?period=day\|week\|month` (défaut `day`) |
+
+Granularité : **horaire** sur `day`, **journalière** sur `week` et `month`
+(sinon un mois représenterait 720 points, inexploitable dans un graphique).
+Total en kWh cumulé sur la période.
+
+### Alertes
+| Méthode | Route | Notes |
+|---|---|---|
+| GET | `/alerts` | filtre optionnel `?read=false` · triées de la plus récente à la plus ancienne |
+| PATCH | `/alerts/{id}` | corps `{"read":true}` |
+
+### Automatisations
+| Méthode | Route | Notes |
+|---|---|---|
+| GET | `/automations` | liste |
+| POST | `/automations` | `201` · refuse un `device_id` ou `room_id` inexistant (`400`) |
+| PATCH | `/automations/{id}` | activer / désactiver, ou modifier |
+| DELETE | `/automations/{id}` | `204` |
+
+Déclencheurs acceptés :
+```json
+{ "type": "time", "at": "23:00" }
+{ "type": "temperature", "room_id": 1, "operator": "above", "threshold": 24 }
+```
+L'**exécution** des automatisations relève du simulateur (Philippe) ;
+le backend ne fait que les stocker et les servir.
+
+### WebSocket
+```
+ws://127.0.0.1:8000/ws
+```
+Canal **descendant** : le serveur pousse, le client n'envoie rien.
+
+```json
+{ "event": "device_updated", "data": { ...Device complet... } }
+{ "event": "alert_created",  "data": { ...Alert complète... } }
+```
+
+Exemple côté front :
+```js
+const ws = new WebSocket("ws://127.0.0.1:8000/ws");
+ws.onmessage = (e) => {
+  const { event, data } = JSON.parse(e.data);
+  if (event === "device_updated") majEquipement(data);
+  if (event === "alert_created")  ajouterAlerte(data);
+};
+```
+
+---
+
+## 9. Routes en attente de validation d'équipe
+
+Ces deux routes **ne figurent pas** dans `docs/api.md`. Elles sont
+implémentées et testées, mais le contrat n'a pas été modifié
+unilatéralement : elles sont marquées `[A VALIDER]` dans Swagger.
+
+| Méthode | Route | Pourquoi |
+|---|---|---|
+| POST | `/energy/readings` | sans elle, le simulateur ne peut pas alimenter `/energy` |
+| POST | `/alerts` | sans elle, le simulateur ne peut pas remonter d'alerte |
+
+Formats proposés :
+
+```json
+POST /energy/readings
+{ "device_id": 1, "t": "2026-12-21T09:00:00Z", "kwh": 0.42 }
+
+POST /alerts
+{ "level": "warning", "message": "...", "room_id": 1, "device_id": null }
+```
+
+`POST /alerts` renvoie `201` + l'alerte complète, et diffuse `alert_created`.
+
+**À trancher à trois avant que Philippe ne code son envoi de données.**
+
+---
+
+## 10. Dépannage
+
+| Symptôme | Cause probable |
+|---|---|
+| `ModuleNotFoundError: fastapi` | environnement virtuel non activé |
+| `no such table: rooms` | `python seed.py` pas encore lancé |
+| Front bloqué par CORS | origine absente de `ALLOWED_ORIGINS` dans `main.py` |
+| `/energy` renvoie `total: 0` | base vide → relancer `python seed.py` |
+| `Address already in use` | un serveur tourne déjà sur le port 8000 |
