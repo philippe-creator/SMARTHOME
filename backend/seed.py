@@ -103,8 +103,15 @@ def seed_rooms(db) -> int:
     return created
 
 
+# Depuis combien d'heures les appareils allumes le sont, dans le jeu de demo.
+# La lampe du salon depasse 8 h volontairement : la regle d'alerte
+# "allume depuis plus de 8 h" a ainsi un cas vivant des le premier lancement.
+ON_SINCE_HOURS = {1: 9, 2: 3, 5: 5}
+
+
 def seed_devices(db) -> int:
     created = 0
+    now = utcnow()
     for data in DEVICES:
         exists = db.scalar(
             select(models.Device).where(
@@ -114,7 +121,13 @@ def seed_devices(db) -> int:
         )
         if exists:
             continue
-        db.add(models.Device(**data))
+        heures = ON_SINCE_HOURS.get(data["id"])
+        on_since = (
+            now - timedelta(hours=heures)
+            if heures is not None and data["state"] == "on"
+            else None
+        )
+        db.add(models.Device(**data, on_since=on_since))
         created += 1
     db.commit()
     return created

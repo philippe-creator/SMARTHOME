@@ -67,6 +67,22 @@ class DeviceOut(BaseModel):
     value: float | None = None
     unit: str | None = None
     power_w: float
+    # Lecture seule : calcule par le backend, absent de DevicePatch.
+    on_since: datetime | None = None
+
+    @field_serializer("on_since")
+    def _ser_on_since(self, value: datetime | None) -> str | None:
+        return iso_z(value) if value is not None else None
+
+
+class RoomPatch(BaseModel):
+    """Corps du PATCH /rooms/{id} : au moins un champ parmi
+    temperature / humidity. Utilise par le simulateur."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    temperature: float | None = Field(default=None, ge=-50, le=100)
+    humidity: float | None = Field(default=None, ge=0, le=100)
 
 
 class RoomDetailOut(RoomOut):

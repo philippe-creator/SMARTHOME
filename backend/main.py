@@ -84,6 +84,38 @@ def get_room(room_id: int, db: Session = Depends(get_db)):
     return room
 
 
+@app.patch("/rooms/{room_id}", response_model=schemas.RoomOut, tags=["pieces"])
+async def patch_room(
+    room_id: int,
+    payload: schemas.RoomPatch,
+    db: Session = Depends(get_db),
+):
+    """Met a jour la temperature et/ou l'humidite d'une piece.
+
+    Utilise par le simulateur pour faire varier l'ambiance. Renvoie la piece
+    complete et diffuse `room_updated` aux clients WebSocket.
+    """
+    room = db.get(models.Room, room_id)
+    if room is None:
+        raise HTTPException(status_code=404, detail="Room not found")
+
+    changes = payload.model_dump(exclude_unset=True)
+    if not changes:
+        raise HTTPException(status_code=400, detail="No field to update")
+
+    for champ, valeur in changes.items():
+        if valeur is not None:
+            setattr(room, champ, valeur)
+
+    db.commit()
+    db.refresh(room)
+
+    await manager.broadcast(
+        "room_updated", schemas.RoomOut.model_validate(room).model_dump()
+    )
+    return room
+
+
 # ==========================================================================
 # Equipements
 # ==========================================================================
@@ -132,7 +164,15 @@ async def patch_device(
             )
 
     if "state" in changes and changes["state"] is not None:
-        device.state = changes["state"].value
+        nouvel_etat = changes["state"].value
+        if nouvel_etat == "on" and device.state != "on":
+            # Premier allumage : on demarre le compteur.
+            device.on_since = utcnow()
+        elif nouvel_etat == "off":
+            device.on_since = None
+        # Un "on" sur un appareil deja allume ne remet pas le compteur a zero,
+        # sinon la regle "allume depuis plus de 8 h" ne se declencherait jamais.
+        device.state = nouvel_etat
     if "value" in changes:
         device.value = changes["value"]
 

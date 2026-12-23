@@ -62,6 +62,7 @@ Crée `smarthome.db` et insère le jeu de démonstration :
 | 5 équipements | Lampe plafond, Thermostat, Télévision (salon) · Lampe de chevet, Thermostat (chambre) |
 | 31 jours de relevés | consommation horaire, ~6,7 kWh/jour |
 | 4 alertes | 2 non lues, 2 lues |
+| `on_since` | posé sur les appareils allumés ; la lampe du salon dépasse 8 h, pour que la règle d'alerte ait un cas vivant |
 | 2 automatisations | une par heure, une par température |
 
 Le script est **relançable sans créer de doublon**. Pour repartir de zéro :
@@ -137,6 +138,14 @@ Si Yoman sert le front sur un autre port, ajouter l'origine dans `ALLOWED_ORIGIN
 |---|---|---|
 | GET | `/rooms` | liste des pièces |
 | GET | `/rooms/{id}` | la pièce **et ses équipements** · `404` si inconnue |
+| PATCH | `/rooms/{id}` | corps `{"temperature":26.3}` et/ou `{"humidity":45}` |
+
+`PATCH /rooms/{id}` renvoie la **Room complète** et pousse `room_updated` sur le
+WebSocket. C'est par là que le simulateur fait varier l'ambiance ; sans elle, les
+déclencheurs `temperature` et les alertes de seuil ne peuvent jamais se produire.
+
+Bornes : température −50 à 100 °C, humidité 0 à 100 %. Un champ hors bornes ou
+inconnu renvoie `422`, un corps vide `400`, une pièce inexistante `404`.
 
 ### Équipements
 | Méthode | Route | Notes |
@@ -147,6 +156,14 @@ Si Yoman sert le front sur un autre port, ajouter l'origine dans `ALLOWED_ORIGIN
 
 Le PATCH renvoie **l'objet Device complet mis à jour** et pousse
 `device_updated` sur le WebSocket.
+
+**`on_since`** — instant du dernier allumage, `null` quand l'appareil est éteint.
+Le champ est en **lecture seule** : le backend le pose au passage `off` → `on`,
+l'efface au passage `on` → `off`, et l'envoyer dans un PATCH renvoie `422`. Un
+`on` sur un appareil déjà allumé **ne remet pas le compteur à zéro**, sans quoi
+une règle du type « allumé depuis plus de 8 h » ne se déclencherait jamais.
+C'est le backend qui le calcule parce que lui seul voit toutes les transitions
+d'état, y compris après un redémarrage.
 
 Erreurs : `400` corps vide ou valeur hors bornes (0–100 pour un appareil
 en `%`) · `404` équipement inconnu · `422` `state` invalide.
@@ -190,6 +207,7 @@ Canal **descendant** : le serveur pousse, le client n'envoie rien.
 
 ```json
 { "event": "device_updated", "data": { ...Device complet... } }
+{ "event": "room_updated",   "data": { ...Room complète... } }
 { "event": "alert_created",  "data": { ...Alert complète... } }
 ```
 
@@ -199,24 +217,26 @@ const ws = new WebSocket("ws://127.0.0.1:8000/ws");
 ws.onmessage = (e) => {
   const { event, data } = JSON.parse(e.data);
   if (event === "device_updated") majEquipement(data);
+  if (event === "room_updated")   majPiece(data);
   if (event === "alert_created")  ajouterAlerte(data);
 };
 ```
 
 ---
 
-## 9. Routes en attente de validation d'équipe
+## 9. Écarts avec `docs/api.md`
 
-Ces deux routes **ne figurent pas** dans `docs/api.md`. Elles sont
-implémentées et testées, mais le contrat n'a pas été modifié
-unilatéralement : elles sont marquées `[A VALIDER]` dans Swagger.
+Tout ce qui suit est implémenté et testé, mais pas encore inscrit dans
+`docs/api.md`. Philippe met le contrat à jour une fois la PR relue.
 
-| Méthode | Route | Pourquoi |
+| Ajout | Demandé par | État |
 |---|---|---|
-| POST | `/energy/readings` | sans elle, le simulateur ne peut pas alimenter `/energy` |
-| POST | `/alerts` | sans elle, le simulateur ne peut pas remonter d'alerte |
+| `POST /energy/readings` | besoin du simulateur | validé par Philippe le 23/12 |
+| `POST /alerts` | besoin du simulateur | validé par Philippe le 23/12 |
+| `PATCH /rooms/{id}` + `room_updated` | Philippe, 23/12 | implémenté le 23/12 |
+| champ `on_since` sur `Device` | Philippe, 23/12 | implémenté le 23/12 |
 
-Formats proposés :
+Formats :
 
 ```json
 POST /energy/readings
@@ -224,11 +244,16 @@ POST /energy/readings
 
 POST /alerts
 { "level": "warning", "message": "...", "room_id": 1, "device_id": null }
+
+PATCH /rooms/1
+{ "temperature": 26.3, "humidity": 45 }
 ```
 
-`POST /alerts` renvoie `201` + l'alerte complète, et diffuse `alert_created`.
+`POST /alerts` renvoie `201` + l'alerte complète et diffuse `alert_created`.
+`PATCH /rooms/{id}` renvoie `200` + la Room complète et diffuse `room_updated`.
 
-**À trancher à trois avant que Philippe ne code son envoi de données.**
+Les deux `POST` restent marqués `[A VALIDER]` dans Swagger tant que
+`docs/api.md` n'est pas à jour.
 
 ---
 
@@ -238,6 +263,7 @@ POST /alerts
 |---|---|
 | `ModuleNotFoundError: fastapi` | environnement virtuel non activé |
 | `no such table: rooms` | `python seed.py` pas encore lancé |
+| `no such column: devices.on_since` | base créée avant l'ajout du champ → supprimer `smarthome.db` et relancer `python seed.py` |
 | Front bloqué par CORS | origine absente de `ALLOWED_ORIGINS` dans `main.py` |
 | `/energy` renvoie `total: 0` | base vide → relancer `python seed.py` |
 | `Address already in use` | un serveur tourne déjà sur le port 8000 |

@@ -58,6 +58,10 @@ class Device(Base):
     value = Column(Float, nullable=True)
     unit = Column(String, nullable=True)
     power_w = Column(Float, nullable=False, default=0.0)
+    # Instant du dernier allumage, NULL si l'appareil est eteint.
+    # Pose et efface par le backend lors des changements d'etat, jamais par
+    # le client : c'est la seule facon de garantir une duree fiable.
+    on_since = Column(DateTime, nullable=True)
 
     room = relationship("Room", back_populates="devices")
     readings = relationship(

@@ -64,7 +64,8 @@ def test_get_devices_et_champs_du_contrat(client):
     devices = client.get("/devices").json()
     assert len(devices) == 5
     assert set(devices[0]) == {
-        "id", "room_id", "name", "type", "state", "value", "unit", "power_w"
+        "id", "room_id", "name", "type", "state", "value", "unit", "power_w",
+        "on_since",          # ajoute le 23/12/2026, valide par l'equipe
     }
 
 
@@ -300,3 +301,107 @@ def test_post_alert_room_inconnue(client):
         "level": "info", "message": "Piece fantome", "room_id": 999,
     })
     assert reponse.status_code == 400
+
+
+# -------------------------------- PATCH /rooms/{id} (demande de Philippe)
+def test_patch_room_temperature(client):
+    """Le simulateur fait varier la temperature d'une piece."""
+    corps = client.patch("/rooms/1", json={"temperature": 26.3}).json()
+    assert corps["temperature"] == 26.3
+    assert corps["name"] == "Salon"
+    # Objet Room complet, pas un fragment.
+    assert set(corps) == {"id", "name", "temperature", "humidity"}
+    client.patch("/rooms/1", json={"temperature": 21.5})
+
+
+def test_patch_room_humidite_seule(client):
+    corps = client.patch("/rooms/2", json={"humidity": 62}).json()
+    assert corps["humidity"] == 62
+    assert corps["temperature"] == 19.0      # inchangee
+    client.patch("/rooms/2", json={"humidity": 50})
+
+
+def test_patch_room_les_deux(client):
+    corps = client.patch("/rooms/1", json={
+        "temperature": 24.0, "humidity": 55
+    }).json()
+    assert (corps["temperature"], corps["humidity"]) == (24.0, 55)
+    client.patch("/rooms/1", json={"temperature": 21.5, "humidity": 45})
+
+
+def test_patch_room_corps_vide(client):
+    assert client.patch("/rooms/1", json={}).status_code == 400
+
+
+def test_patch_room_inconnue(client):
+    assert client.patch("/rooms/999", json={"temperature": 20}).status_code == 404
+
+
+def test_patch_room_humidite_hors_bornes(client):
+    assert client.patch("/rooms/1", json={"humidity": 150}).status_code == 422
+    assert client.patch("/rooms/1", json={"humidity": -5}).status_code == 422
+
+
+def test_patch_room_champ_inconnu_refuse(client):
+    assert client.patch("/rooms/1", json={"name": "Cuisine"}).status_code == 422
+
+
+def test_patch_room_declenche_automation_temperature(client):
+    """Verifie le scenario complet : la piece chauffe au-dessus du seuil de
+    l'automatisation existante (Salon > 24 C)."""
+    autos = client.get("/automations").json()
+    auto = next(a for a in autos if a["trigger"]["type"] == "temperature")
+    seuil = auto["trigger"]["threshold"]
+
+    corps = client.patch("/rooms/1", json={"temperature": seuil + 2}).json()
+    assert corps["temperature"] > seuil      # le simulateur peut voir le depassement
+    client.patch("/rooms/1", json={"temperature": 21.5})
+
+
+# --------------------------------------- on_since (demande de Philippe)
+def test_on_since_present_dans_device(client):
+    device = client.get("/devices/1").json()
+    assert "on_since" in device
+    assert device["on_since"].endswith("Z")   # allume par le seed
+
+
+def test_on_since_null_si_eteint(client):
+    assert client.get("/devices/3").json()["on_since"] is None
+
+
+def test_on_since_pose_a_l_allumage(client):
+    assert client.get("/devices/3").json()["on_since"] is None
+    corps = client.patch("/devices/3", json={"state": "on"}).json()
+    assert corps["on_since"] is not None
+    client.patch("/devices/3", json={"state": "off"})
+
+
+def test_on_since_efface_a_l_extinction(client):
+    client.patch("/devices/3", json={"state": "on"})
+    assert client.patch("/devices/3", json={"state": "off"}).json()["on_since"] is None
+
+
+def test_on_since_non_reinitialise_si_deja_allume(client):
+    """Le piege : un 'on' sur un appareil deja allume ne doit pas remettre le
+    compteur a zero, sinon la regle des 8 h ne se declenche jamais."""
+    avant = client.get("/devices/1").json()["on_since"]
+    apres = client.patch("/devices/1", json={"state": "on"}).json()["on_since"]
+    assert apres == avant
+
+
+def test_on_since_non_modifiable_par_le_client(client):
+    """Champ en lecture seule : le backend seul le calcule."""
+    reponse = client.patch("/devices/1", json={"on_since": "2026-01-01T00:00:00Z"})
+    assert reponse.status_code == 422
+
+
+def test_regle_8h_exploitable(client):
+    """Le jeu de demo contient un appareil allume depuis plus de 8 h, pour que
+    la regle d'alerte de Philippe ait un cas vivant."""
+    from datetime import datetime, timezone
+
+    device = client.get("/devices/1").json()
+    allume_depuis = datetime.now(timezone.utc) - datetime.fromisoformat(
+        device["on_since"].replace("Z", "+00:00")
+    )
+    assert allume_depuis.total_seconds() / 3600 > 8

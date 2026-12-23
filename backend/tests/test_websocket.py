@@ -66,3 +66,27 @@ def test_aucune_diffusion_sans_client(client):
     assert manager.count == 0
     assert client.patch("/devices/5", json={"state": "off"}).status_code == 200
     client.patch("/devices/5", json={"state": "on"})
+
+
+def test_diffusion_room_updated(client):
+    """PATCH /rooms doit pousser `room_updated` (demande de Philippe)."""
+    with client.websocket_connect("/ws") as ws:
+        client.patch("/rooms/1", json={"temperature": 27.1})
+        message = ws.receive_json()
+
+    assert message["event"] == "room_updated"
+    assert message["data"]["id"] == 1
+    assert message["data"]["temperature"] == 27.1
+    assert message["data"]["name"] == "Salon"
+
+    client.patch("/rooms/1", json={"temperature": 21.5})
+
+
+def test_diffusion_on_since_dans_device_updated(client):
+    """L'evenement device_updated transporte on_since."""
+    with client.websocket_connect("/ws") as ws:
+        client.patch("/devices/3", json={"state": "on"})
+        message = ws.receive_json()
+
+    assert message["data"]["on_since"] is not None
+    client.patch("/devices/3", json={"state": "off"})
